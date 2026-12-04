@@ -41,10 +41,22 @@ async fn main() -> Result<()> {
 
 	let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 	let (ts_done_tx, mut ts_done_rx) = mpsc::channel(1);
+	let (ts_status_tx, mut ts_status_rx) = tokio::sync::watch::channel(player.snapshot().ts.clone());
+	{
+		// Forward only the latest status; intermediate ones may be skipped, never the last.
+		let player = player.clone();
+		tokio::spawn(async move {
+			while ts_status_rx.changed().await.is_ok() {
+				let status = ts_status_rx.borrow_and_update().clone();
+				player.send(player::Cmd::TsStatus(status)).await;
+			}
+		});
+	}
 	ts::spawn(cfg.clone(), ts::TsChannels {
 		audio_rx,
 		cmd_rx: ts_cmd_rx,
 		event_tx: ts_event_tx,
+		status_tx: ts_status_tx,
 		shutdown: shutdown_rx,
 		done_tx: ts_done_tx,
 	});

@@ -30,7 +30,6 @@ pub enum TsCmd {
 }
 
 pub enum TsEvent {
-	Status(TsStatus),
 	Message { target: MessageTarget, invoker: Invoker, text: String },
 	/// Someone joined the bot's channel (not reported for whoever was already
 	/// there when the bot joined or reconnected).
@@ -41,6 +40,9 @@ pub struct TsChannels {
 	pub audio_rx: mpsc::Receiver<AudioOut>,
 	pub cmd_rx: mpsc::Receiver<TsCmd>,
 	pub event_tx: mpsc::Sender<TsEvent>,
+	/// Latest connection/server view. A watch, not a queue entry: a busy
+	/// consumer must never cause an update to be dropped (stale server view).
+	pub status_tx: tokio::sync::watch::Sender<TsStatus>,
 	/// Flipped to `true` on shutdown: disconnect cleanly so the server frees
 	/// our slot immediately (otherwise a restart hits ClientTooManyClonesConnected
 	/// until the ghost client times out).
@@ -111,18 +113,15 @@ async fn run(cfg: Config, mut chans: TsChannels) {
 			}
 			Err(e) => {
 				error!(error = %format!("{e:#}"), "teamspeak connection failed");
-				let _ = chans
-					.event_tx
-					.send(TsEvent::Status(TsStatus {
-						connected: false,
-						server: cfg.ts_address.clone(),
-						channel: None,
-						listeners: 0,
-						users: Vec::new(),
-						channels: Vec::new(),
-						error: Some(format!("{e:#}")),
-					}))
-					.await;
+				chans.status_tx.send_replace(TsStatus {
+					connected: false,
+					server: cfg.ts_address.clone(),
+					channel: None,
+					listeners: 0,
+					users: Vec::new(),
+					channels: Vec::new(),
+					error: Some(format!("{e:#}")),
+				});
 				let mut shutdown = chans.shutdown.clone();
 				tokio::select! {
 					_ = tokio::time::sleep(backoff) => {}
@@ -273,12 +272,9 @@ async fn session(cfg: &Config, chans: &mut TsChannels) -> Result<()> {
 	info!("connected to teamspeak");
 	let mut own_id = con.get_state().ok().map(|b| b.own_client);
 	// Most book events (descriptions, talk power, …) change nothing we show.
-	let mut last_status: Option<TsStatus> = None;
-	let mut send_status = |con: &Connection, connected: bool| {
+	let send_status = |con: &Connection, connected: bool| {
 		let status = status_from_book(cfg, con, connected);
-		if last_status.as_ref() != Some(&status) && chans.event_tx.try_send(TsEvent::Status(status.clone())).is_ok() {
-			last_status = Some(status);
-		}
+		chans.status_tx.send_if_modified(|s| if *s != status { *s = status; true } else { false });
 	};
 	send_status(&con, true);
 	let mut members = Members::new();
@@ -287,20 +283,10 @@ async fn session(cfg: &Config, chans: &mut TsChannels) -> Result<()> {
 		warn!("bot is muted (talk power / mute flags) — audio will be dropped by the server");
 	}
 
-	// Try to make sure we are not flagged as muted (some servers/clients
-	// show the bot muted otherwise).
-	if let Ok(book) = con.get_state() {
-		let cmd = tsclientlib::messages::c2s::OutClientUpdateMessage::new(&mut std::iter::once(
-			book.client_update().set_input_muted(false).set_output_muted(false),
-		));
-		let _ = cmd.send(&mut con);
-	}
-	// Without this the server only tells us about clients in our own channel.
-	if cfg.server_view {
-		if let Err(e) = tsclientlib::messages::c2s::OutChannelSubscribeAllMessage::new().send(&mut con) {
-			warn!(error = %e, "could not subscribe to all channels");
-		}
-	}
+	on_connected(cfg, &mut con);
+	// After the library reconnects on its own, the new server connection
+	// starts unmuted-by-us and unsubscribed again.
+	let mut reconnecting = false;
 
 	let mut packet_id: u16 = 0;
 	let mut muted_warned = false;
@@ -320,6 +306,11 @@ async fn session(cfg: &Config, chans: &mut TsChannels) -> Result<()> {
 			item = async { con.events().next().await } => {
 				match item {
 					Some(Ok(StreamItem::BookEvents(events))) => {
+						if reconnecting && con.get_state().is_ok() {
+							info!("teamspeak reconnected");
+							reconnecting = false;
+							on_connected(cfg, &mut con);
+						}
 						let mut status_changed = false;
 						for ev in events {
 							match ev {
@@ -342,6 +333,7 @@ async fn session(cfg: &Config, chans: &mut TsChannels) -> Result<()> {
 					}
 					Some(Ok(StreamItem::DisconnectedTemporarily(reason))) => {
 						warn!(?reason, "temporarily disconnected, library is reconnecting");
+						reconnecting = true;
 						send_status(&con, false);
 					}
 					Some(Ok(StreamItem::AudioChange(ev))) => {
@@ -386,6 +378,24 @@ async fn session(cfg: &Config, chans: &mut TsChannels) -> Result<()> {
 					}
 				}
 			}
+		}
+	}
+}
+
+/// Per server connection setup, after the first connect and every reconnect.
+fn on_connected(cfg: &Config, con: &mut Connection) {
+	// Try to make sure we are not flagged as muted (some servers/clients
+	// show the bot muted otherwise).
+	if let Ok(book) = con.get_state() {
+		let cmd = tsclientlib::messages::c2s::OutClientUpdateMessage::new(&mut std::iter::once(
+			book.client_update().set_input_muted(false).set_output_muted(false),
+		));
+		let _ = cmd.send(con);
+	}
+	// Without this the server only tells us about clients in our own channel.
+	if cfg.server_view {
+		if let Err(e) = tsclientlib::messages::c2s::OutChannelSubscribeAllMessage::new().send(con) {
+			warn!(error = %e, "could not subscribe to all channels");
 		}
 	}
 }

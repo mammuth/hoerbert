@@ -27,7 +27,6 @@ pub struct ChatContext {
 pub async fn run(ctx: ChatContext, mut events: mpsc::Receiver<TsEvent>) {
 	while let Some(ev) = events.recv().await {
 		match ev {
-			TsEvent::Status(s) => ctx.player.send(Cmd::TsStatus(s)).await,
 			TsEvent::Joined { name } => {
 				info!(user = %name, "joined the channel");
 				if let Some(greeter) = ctx.greeter.clone() {
