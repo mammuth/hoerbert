@@ -387,6 +387,10 @@ impl Player {
 					self.start_next().await;
 				} else if self.current.is_none() {
 					self.start_next().await;
+				} else if resume_on_add(self.current.as_ref().map(|c| c.status), self.auto_paused) {
+					// Adding music means "play": undo a manual pause.
+					self.log(requested_by, EventKind::Resume);
+					self.set_paused(false);
 				}
 			}
 			Cmd::Skip => {
@@ -1055,6 +1059,12 @@ fn pull_overlay(slot: &mut Option<Decoder>, what: &str) -> (Option<Frame>, bool)
 	}
 }
 
+/// Whether queueing music should resume the current track: yes after a manual
+/// pause, no after an auto-pause (nobody listening; listeners resume it).
+fn resume_on_add(status: Option<PlaybackStatus>, auto_paused: bool) -> bool {
+	status == Some(PlaybackStatus::Paused) && !auto_paused
+}
+
 /// yt-dlp errors that only concern one video (region lock, removed, private,
 /// members-only, ...), as opposed to the resolver itself being broken.
 fn is_track_unavailable(msg: &str) -> bool {
@@ -1081,7 +1091,17 @@ fn is_track_unavailable(msg: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-	use super::is_track_unavailable;
+	use super::{is_track_unavailable, resume_on_add};
+	use crate::model::PlaybackStatus;
+
+	#[test]
+	fn add_resumes_only_a_manual_pause() {
+		assert!(resume_on_add(Some(PlaybackStatus::Paused), false));
+		assert!(!resume_on_add(Some(PlaybackStatus::Paused), true));
+		assert!(!resume_on_add(Some(PlaybackStatus::Playing), false));
+		assert!(!resume_on_add(Some(PlaybackStatus::Loading), false));
+		assert!(!resume_on_add(None, false));
+	}
 
 	#[test]
 	fn classifies_per_track_errors() {
