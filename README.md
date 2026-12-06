@@ -129,6 +129,9 @@ When someone joins the bot's channel, it says a random greeting from
 (`GREET_VOLUME`, `GREET_DUCK`). The file is created with ten defaults on first start;
 add your own. `GREET=false` turns greetings off.
 
+Move the bot to another channel and it complains ("Ey! Who touched me?"), picked
+at random from a few built-in lines. `GREET=false` silences this too.
+
 ```json
 [
   { "text": "Welcome back, {name}!", "lang": "en" },

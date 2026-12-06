@@ -34,6 +34,8 @@ pub enum TsEvent {
 	/// Someone joined the bot's channel (not reported for whoever was already
 	/// there when the bot joined or reconnected).
 	Joined { name: String },
+	/// The bot itself was moved to another channel.
+	Moved,
 }
 
 pub struct TsChannels {
@@ -147,10 +149,12 @@ impl Members {
 
 	fn new() -> Self { Self { at: None, since: Instant::now(), ids: HashSet::new() } }
 
-	/// Refreshes from the book; returns the names of clients who joined.
-	fn update(&mut self, con: &Connection) -> Vec<String> {
-		let Ok(book) = con.get_state() else { return Vec::new() };
-		let Some(me) = book.clients.get(&book.own_client) else { return Vec::new() };
+	/// Refreshes from the book; returns the names of clients who joined, and
+	/// whether the bot was moved (same client, other channel: not the first
+	/// connect, and a reconnect gets a new client id).
+	fn update(&mut self, con: &Connection) -> (Vec<String>, bool) {
+		let Ok(book) = con.get_state() else { return (Vec::new(), false) };
+		let Some(me) = book.clients.get(&book.own_client) else { return (Vec::new(), false) };
 		let ids: HashSet<ClientId> = book.clients.values().filter(|c| c.channel == me.channel && c.id != me.id).map(|c| c.id).collect();
 		let at = Some((me.id, me.channel));
 		let joined = if at == self.at && self.since.elapsed() > Self::GRACE {
@@ -158,12 +162,13 @@ impl Members {
 		} else {
 			Vec::new()
 		};
+		let moved = matches!(self.at, Some((id, ch)) if id == me.id && ch != me.channel);
 		if at != self.at {
 			self.at = at;
 			self.since = Instant::now();
 		}
 		self.ids = ids;
-		joined
+		(joined, moved)
 	}
 }
 
@@ -326,7 +331,11 @@ async fn session(cfg: &Config, chans: &mut TsChannels) -> Result<()> {
 						if status_changed {
 							own_id = con.get_state().ok().map(|b| b.own_client);
 							send_status(&con, true);
-							for name in members.update(&con) {
+							let (joined, moved) = members.update(&con);
+							if moved {
+								let _ = chans.event_tx.send(TsEvent::Moved).await;
+							}
+							for name in joined {
 								let _ = chans.event_tx.send(TsEvent::Joined { name }).await;
 							}
 						}

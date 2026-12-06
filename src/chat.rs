@@ -41,6 +41,18 @@ pub async fn run(ctx: ChatContext, mut events: mpsc::Receiver<TsEvent>) {
 					});
 				}
 			}
+			TsEvent::Moved => {
+				info!("moved to another channel");
+				if let Some(greeter) = ctx.greeter.clone() {
+					let player = ctx.player.clone();
+					tokio::spawn(async move {
+						tokio::time::sleep(crate::greet::DELAY).await;
+						if let Some(speech) = greeter.moved() {
+							player.send(Cmd::Say(speech)).await;
+						}
+					});
+				}
+			}
 			TsEvent::Message { target, invoker, text } => {
 				let reply_target = match target {
 					MessageTarget::Channel => MessageTarget::Channel,

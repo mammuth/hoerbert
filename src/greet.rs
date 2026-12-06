@@ -44,6 +44,18 @@ const DEFAULTS: &str = r#"[
 ]
 "#;
 
+/// Said when someone moves the bot to another channel.
+const MOVED: &[(&str, &str)] = &[
+	("Ey! Who touched me?", "en"),
+	("What was that?", "en"),
+	("Hey, hands off!", "en"),
+	("Whoa, where am I?", "en"),
+	("Wheee! Okay, I'm here now.", "en"),
+	("Buy me dinner first!", "en"),
+	("Ey! Wer hat mich angefasst?", "de"),
+	("Hallo? Wo bin ich denn jetzt?", "de"),
+];
+
 #[derive(Debug, Deserialize)]
 struct Greeting {
 	text: String,
@@ -96,6 +108,18 @@ impl Greeter {
 
 	/// A random greeting for `name`, ignoring the cooldown (someone asked for it).
 	pub fn greeting_now(&self, name: &str) -> Option<Speech> { self.pick(&self.load()?, name) }
+
+	/// A random complaint about being moved to another channel.
+	pub fn moved(&self) -> Option<Speech> {
+		let (text, lang) = MOVED.choose(&mut rand::rng())?;
+		match self.tts.speech(text, Some(lang)) {
+			Ok(s) => Some(Speech { logged: false, greeting: true, ..s }),
+			Err(e) => {
+				warn!(error = %e, text, "skipping moved line");
+				None
+			}
+		}
+	}
 
 	fn pick(&self, greetings: &[Greeting], name: &str) -> Option<Speech> {
 		let g = greetings.choose(&mut rand::rng())?;
