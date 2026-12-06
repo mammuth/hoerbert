@@ -1,5 +1,7 @@
 //! Chat commands typed in TeamSpeak (`!play …`, `!skip`, …).
 
+use rand::seq::IndexedRandom;
+use rand::Rng;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 use tsclientlib::{Invoker, MessageTarget};
@@ -45,8 +47,12 @@ pub async fn run(ctx: ChatContext, mut events: mpsc::Receiver<TsEvent>) {
 					MessageTarget::Server => MessageTarget::Server,
 					MessageTarget::Client(_) | MessageTarget::Poke(_) => MessageTarget::Client(invoker.id),
 				};
-				if let Some(reply) = handle(&ctx, &invoker, &text).await {
+				let mut followup = None;
+				if let Some(reply) = handle(&ctx, &invoker, &text, &mut followup).await {
 					let _ = ctx.ts_tx.send(TsCmd::SendMessage { target: reply_target, text: reply }).await;
+				}
+				if let Some(text) = followup {
+					let _ = ctx.ts_tx.send(TsCmd::SendMessage { target: reply_target, text }).await;
 				}
 			}
 		}
@@ -71,7 +77,11 @@ fn strip_bbcode(s: &str) -> String {
 	out
 }
 
-async fn handle(ctx: &ChatContext, invoker: &Invoker, raw: &str) -> Option<String> {
+/// Chance that a single-song `!play` also gets a feature tip (`!next`, mixes).
+const FEATURE_TIP_CHANCE: f64 = 0.5;
+
+/// `followup` is sent as a second message after the reply.
+async fn handle(ctx: &ChatContext, invoker: &Invoker, raw: &str, followup: &mut Option<String>) -> Option<String> {
 	let text = strip_bbcode(raw);
 	let text = text.trim();
 	let prefix = &ctx.cfg.command_prefix;
@@ -115,6 +125,21 @@ async fn handle(ctx: &ChatContext, invoker: &Invoker, raw: &str) -> Option<Strin
 					};
 					let play_now = cmd == "playnow";
 					let next = cmd == "next";
+					// Occasionally advertise a feature as a second message; one at a
+					// time, and not on top of the mix tip above.
+					if n == 1 && !play_now && tip.is_empty() && rand::rng().random_bool(FEATURE_TIP_CHANCE) {
+						let mut tips = vec![format!(
+							"psst, say \"{prefix}play <genre> mix\" (e.g. \"{prefix}play 80s rock mix\") to queue a whole playlist as background music"
+						)];
+						// Requests jump ahead of playlist tracks, so `!next` only helps
+						// when other requests are already waiting.
+						if !next && snap.queue.iter().any(|i| i.request) {
+							tips.push(format!(
+								"psst, if you want your song at the beginning of the queue, queue it with {prefix}next <song name>"
+							));
+						}
+						*followup = tips.choose(&mut rand::rng()).cloned();
+					}
 					ctx.player.send(Cmd::Add { tracks, requested_by: who, next, play_now }).await;
 					Some(if n == 1 {
 						format!("➕ queued: {first}{tip}")
