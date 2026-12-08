@@ -51,11 +51,11 @@
       </div>
       <aside class="col side" id="side">
         <Soundboard />
-        <section class="card history rise" style="animation-delay: 240ms">
+        <ServerView />
+        <section class="card history rise" style="animation-delay: 320ms">
           <h3 class="side-title"><Icon name="history" size={16} /> History</h3>
           <History />
         </section>
-        <ServerView />
       </aside>
     </main>
 

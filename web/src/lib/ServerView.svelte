@@ -51,7 +51,7 @@
 </script>
 
 {#if channels.length}
-  <section class="card server rise" style="animation-delay: 320ms">
+  <section class="card server rise" style="animation-delay: 240ms">
     <header>
       <h3><Icon name="list" size={16} /> Server</h3>
       <span class="name muted ellipsis">{ts?.server}</span>
