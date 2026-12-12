@@ -19,6 +19,7 @@ COPY Cargo.toml Cargo.lock ./
 # Dependencies only (stub main): this layer stays cached until Cargo.* change.
 RUN mkdir src && echo 'fn main() {}' > src/main.rs && cargo build --release --locked && rm -rf src
 COPY src ./src
+COPY avatar.jpg ./
 COPY --from=web /web/dist ./web/dist
 # touch: the stub binary is newer than the checked-out sources
 RUN touch src/main.rs && cargo build --release --locked

@@ -8,11 +8,12 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use futures::StreamExt;
+use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 use tracing::{debug, error, info, warn};
 use tsclientlib::events::Event;
 use tsclientlib::prelude::*;
-use tsclientlib::{ChannelId, ClientId, Connection, Identity, Invoker, MessageTarget, StreamItem};
+use tsclientlib::{ChannelId, ClientId, Connection, FiletransferHandle, Identity, Invoker, MessageTarget, StreamItem};
 use tsproto_packets::packets::{AudioData, CodecType, OutAudio};
 
 use crate::config::Config;
@@ -289,6 +290,10 @@ async fn session(cfg: &Config, chans: &mut TsChannels) -> Result<()> {
 	}
 
 	on_connected(cfg, &mut con);
+	// The current avatar transfer, to match the server's replies.
+	let mut avatar = start_avatar_upload(&mut con);
+	// Sending the avatar bytes, in a task so audio keeps flowing meanwhile.
+	let mut avatar_send: Option<tokio::task::JoinHandle<std::io::Result<()>>> = None;
 	// After the library reconnects on its own, the new server connection
 	// starts unmuted-by-us and unsubscribed again.
 	let mut reconnecting = false;
@@ -315,6 +320,7 @@ async fn session(cfg: &Config, chans: &mut TsChannels) -> Result<()> {
 							info!("teamspeak reconnected");
 							reconnecting = false;
 							on_connected(cfg, &mut con);
+							avatar = start_avatar_upload(&mut con);
 						}
 						let mut status_changed = false;
 						for ev in events {
@@ -349,6 +355,24 @@ async fn session(cfg: &Config, chans: &mut TsChannels) -> Result<()> {
 						debug!(?ev, "audio state changed");
 						muted_warned = false;
 					}
+					// `avatar` stays set: the server reports failures (e.g. a full disk)
+					// only after the data is sent.
+					Some(Ok(StreamItem::FileUpload(handle, upload))) if avatar == Some(handle) => {
+						let mut stream = upload.stream;
+						avatar_send = Some(tokio::spawn(async move {
+							stream.write_all(AVATAR).await?;
+							stream.shutdown().await
+						}));
+					}
+					Some(Ok(StreamItem::FiletransferFailed(handle, e))) if avatar == Some(handle) => {
+						avatar = None;
+						warn!(error = %e, "avatar upload failed");
+					}
+					// Only file transfers ask for a command result: the server refused the upload.
+					Some(Ok(StreamItem::MessageResult(_, Err(e)))) if avatar.is_some() => {
+						avatar = None;
+						warn!(error = %e, missing_permission = ?e.missing_permission, size = AVATAR.len(), "server refused the avatar upload");
+					}
 					Some(Ok(_)) => {}
 					Some(Err(e)) => return Err(e).context("connection error"),
 					None => return Ok(()),
@@ -370,6 +394,14 @@ async fn session(cfg: &Config, chans: &mut TsChannels) -> Result<()> {
 				let packet = OutAudio::new(&AudioData::C2S { id: packet_id, codec, data: &data });
 				if let Err(e) = con.send_audio(packet) {
 					warn!(error = %e, "failed to send audio packet");
+				}
+			}
+			res = async { avatar_send.as_mut().expect("guarded").await }, if avatar_send.is_some() => {
+				avatar_send = None;
+				match res {
+					Ok(Ok(())) => set_avatar(&mut con),
+					Ok(Err(e)) => warn!(error = %e, "avatar upload failed"),
+					Err(e) => warn!(error = %e, "avatar upload task failed"),
 				}
 			}
 			Some(cmd) = chans.cmd_rx.recv() => {
@@ -406,6 +438,38 @@ fn on_connected(cfg: &Config, con: &mut Connection) {
 		if let Err(e) = tsclientlib::messages::c2s::OutChannelSubscribeAllMessage::new().send(con) {
 			warn!(error = %e, "could not subscribe to all channels");
 		}
+	}
+}
+
+/// Hörbert's face in TeamSpeak. Clients only fetch avatars from the server's
+/// file storage (no URLs), so the bot uploads it there.
+const AVATAR: &[u8] = include_bytes!("../avatar.jpg");
+
+/// `client_flag_avatar`: the md5 of the file, which clients cache it by.
+fn avatar_hash() -> String { format!("{:x}", md5::compute(AVATAR)) }
+
+/// Uploads on every connect, even if the server lists our avatar already: it
+/// never confirms a successful upload, so a lost one would otherwise stick.
+/// Clients don't fetch it again while the hash stays the same.
+fn start_avatar_upload(con: &mut Connection) -> Option<FiletransferHandle> {
+	info!("uploading avatar");
+	match con.upload_file(ChannelId(0), "/avatar", None, AVATAR.len() as u64, true, false) {
+		Ok(handle) => Some(handle),
+		Err(e) => {
+			warn!(error = %e, "could not start the avatar upload");
+			None
+		}
+	}
+}
+
+/// Announces the uploaded avatar; clients then download it themselves.
+fn set_avatar(con: &mut Connection) {
+	let hash = avatar_hash();
+	let Ok(book) = con.get_state() else { return };
+	let cmd = tsclientlib::messages::c2s::OutClientUpdateMessage::new(&mut std::iter::once(book.client_update().set_avatar_hash(&hash)));
+	match cmd.send(con) {
+		Ok(()) => info!("avatar sent and set"),
+		Err(e) => warn!(error = %e, "could not set the avatar"),
 	}
 }
 

@@ -1,3 +1,5 @@
+<img src="avatar.jpg" alt="Hörbert playing the accordion" width="180" align="right">
+
 # Hörbert
 
 A TeamSpeak music bot with a soundboard and text to speech.
@@ -19,6 +21,9 @@ Control it from a shared web UI or with `!commands` in the chat.
 - **Text to speech:** `!tts hello` makes the bot talk with natural English and German voices; the music ducks while it does.
 - **Greetings:** says hi when someone joins the channel, with lines you can add to.
 - **Good sound:** 48 kHz stereo Opus at 128 kbit/s.
+- **Has a face:** the avatar above shows up in TeamSpeak. The bot uploads it
+  (120 KB) when it connects; servers that limit avatar size need
+  `i_client_max_avatar_filesize` raised for its group.
 
 ## Quick start
 
