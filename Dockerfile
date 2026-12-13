@@ -44,7 +44,7 @@ RUN python3 -m venv /opt/ytdlp && /opt/ytdlp/bin/pip install --no-cache-dir -U p
     && ln -s /opt/ytdlp/bin/yt-dlp /usr/local/bin/yt-dlp && yt-dlp --version
 # Text to speech: Piper voices on sherpa-onnx (2.x can't phonemize Piper voices yet).
 # One `language:voice` each, voices from the sherpa-onnx tts-models release.
-ARG PIPER_VOICES="en:en_US-lessac-low de:de_DE-pavoque-low"
+ARG PIPER_VOICES="en:en_GB-alan-low de:de_DE-pavoque-low"
 RUN python3 -m venv /opt/tts && /opt/tts/bin/pip install --no-cache-dir "sherpa-onnx<2" \
     && mkdir -p /opt/tts/voices && cd /opt/tts \
     && for v in $PIPER_VOICES; do \

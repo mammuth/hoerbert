@@ -119,7 +119,7 @@ on one core).
 - Each user waits `TTS_COOLDOWN` seconds between messages.
 - Voices are baked into the image. Pick others (or more languages) from the
   [samples](https://rhasspy.github.io/piper-samples/) with a build arg, one
-  `language:voice` each: `--build-arg PIPER_VOICES="en:en_US-lessac-low de:de_DE-thorsten-medium"`.
+  `language:voice` each: `--build-arg PIPER_VOICES="en:en_GB-alan-low de:de_DE-thorsten-medium"`.
   Languages without a voice are spoken with the `TTS_VOICE` one.
 - A small TTS server in the container keeps the voices in memory (~150 MB each),
   loading each on first use. After `TTS_IDLE` minutes without speech it frees
