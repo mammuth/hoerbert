@@ -850,7 +850,7 @@ impl Player {
 				let is_live = c.stream.as_ref().map(|s| s.is_live).unwrap_or(false);
 				if let Some(dec) = &mut c.decoder {
 					if !c.prebuffered {
-						if dec.buffered() >= PREBUFFER_FRAMES || dec.is_finished() {
+						if dec.is_ready(PREBUFFER_FRAMES) {
 							c.prebuffered = true;
 							publish = true;
 						}

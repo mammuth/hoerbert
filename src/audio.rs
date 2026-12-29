@@ -195,9 +195,9 @@ impl Decoder {
 		}
 	}
 
-	pub fn buffered(&self) -> usize { self.rx.len() }
-
-	pub fn is_finished(&self) -> bool { self.rx.is_closed() && self.rx.is_empty() }
+	/// Enough audio buffered to start, or all there will ever be: near the end
+	/// of a track (e.g. after a SponsorBlock skip) less than `frames` may be left.
+	pub fn is_ready(&self, frames: usize) -> bool { self.rx.len() >= frames || self.rx.is_closed() }
 
 	pub fn error_tail(&self) -> String { self.stderr.lock().unwrap().trim().to_string() }
 
@@ -224,4 +224,34 @@ async fn tts_wav(url: &str, text: &str) -> Result<Vec<u8>> {
 		res => res?,
 	};
 	Ok(res.error_for_status()?.bytes().await?.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A decoder whose process outputs `frames` frames of silence and exits.
+	fn decoder(frames: usize) -> Decoder {
+		let mut cmd = Command::new("head");
+		cmd.args(["-c", &(frames * FRAME_BYTES).to_string(), "/dev/zero"]).stdout(Stdio::piped()).kill_on_drop(true);
+		Decoder::wrap(vec![cmd.spawn().unwrap()]).unwrap()
+	}
+
+	#[tokio::test]
+	async fn starts_with_less_than_a_prebuffer_left() {
+		for frames in [0, 1, 24, 25, 100] {
+			let mut dec = decoder(frames);
+			tokio::time::timeout(Duration::from_secs(5), async {
+				while !dec.is_ready(25) {
+					tokio::time::sleep(Duration::from_millis(5)).await;
+				}
+				while !matches!(dec.pull(), Pull::Ended) {
+					tokio::time::sleep(Duration::from_millis(1)).await;
+				}
+			})
+			.await
+			.unwrap_or_else(|_| panic!("stuck with {frames} frames left"));
+			assert_eq!(dec.produced_frames, frames as u64);
+		}
+	}
 }
