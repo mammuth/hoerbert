@@ -49,7 +49,10 @@
 
   async function addTrack(t: Track, opts: { next?: boolean; play_now?: boolean } = {}) {
     const r = await store.runAs((who) => api.add({ track: t, requested_by: who, ...opts }))
-    if (r) { store.toast(queuedMsg(r.added, r.playlist)); open = false }
+    if (!r) return
+    store.toast(queuedMsg(r.added, r.playlist))
+    // Keep single-track results open so several can be queued in a row.
+    if (t.is_playlist) open = false
   }
 
   function onKey(e: KeyboardEvent) {
